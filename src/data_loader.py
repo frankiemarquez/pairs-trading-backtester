@@ -77,3 +77,29 @@ def load_csv_pair(path_a: str, path_b: str, date_col: str = "Date", price_col: s
     df = pd.concat([a.rename("A"), b.rename("B")], axis=1).dropna()
     df.index.name = "Date"
     return df
+
+
+def load_yahoo_pair(ticker_a: str, ticker_b: str, start: str = "2015-01-01", end: str = None) -> pd.DataFrame:
+    """
+    Downloads daily adjusted close prices for two tickers from Yahoo Finance
+    via yfinance, and aligns them into a single DataFrame with columns
+    ['A', 'B']. Requires the yfinance package and an internet connection.
+
+    ticker_a, ticker_b: e.g. "MSFT", "INTC"
+    start, end: date strings "YYYY-MM-DD"; end defaults to today.
+    """
+    import yfinance as yf
+
+    data = yf.download([ticker_a, ticker_b], start=start, end=end, progress=False, auto_adjust=True)
+
+    if isinstance(data.columns, pd.MultiIndex):
+        close_a = data["Close"][ticker_a]
+        close_b = data["Close"][ticker_b]
+    else:
+        # yfinance sometimes returns a flat frame for a single-level download
+        close_a = data["Close"]
+        close_b = data["Close"]
+
+    df = pd.concat([close_a.rename("A"), close_b.rename("B")], axis=1).dropna()
+    df.index.name = "Date"
+    return df

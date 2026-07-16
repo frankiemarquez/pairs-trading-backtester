@@ -12,6 +12,7 @@ Pairs trading is a market neutral strategy. You find two assets whose prices sha
 pairs_trading/
 ├── main.py                  # pipeline on simulated data
 ├── main_real_data.py        # pipeline on real market data (MSFT/INTC)
+├── main_interactive.py      # pipeline on any two tickers via Yahoo Finance
 ├── test_pipeline.py         # unit tests
 ├── requirements.txt
 ├── src/
@@ -54,6 +55,23 @@ Both scripts write a text report and a 4-panel plot to `outputs/`.
 **Backtest.** Positions are lagged by one day before being applied to returns. Every time the position changes it costs a transaction fee in bps on the notional traded across both legs.
 
 **Evaluation.** Sharpe, Sortino, Calmar, max drawdown, win rate, and trade count, compared against a 50/50 buy and hold benchmark of the same two assets over the same test window.
+
+## Choosing your own tickers
+
+`main_interactive.py` runs the same pipeline on live data from Yahoo Finance for any two tickers, downloaded on the fly via yfinance.
+
+```bash
+python main_interactive.py
+```
+
+It prompts for two tickers and a date range. Tickers and dates can also be passed directly:
+
+```bash
+python main_interactive.py MSFT INTC
+python main_interactive.py XLE XOP 2010-01-01 2023-01-01
+```
+
+It runs the full pipeline: cointegration test on the train period, hyperparameter tuning on validation, and a single evaluation on the held-out test period, then saves a report and plot named for the ticker pair.
 
 ## Real data results: MSFT vs INTC, 2006 to 2018
 
