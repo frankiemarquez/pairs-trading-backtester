@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pairs trading simulator</title>
+<style>
+  :root {
+    --bg: #fcfcfb;
+    --card: #f1f0ed;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --border: rgba(11,11,11,0.10);
+    --accent: #2a78d6;
+    --gray: #898781;
+    --purple: #4a3aa7;
+    --red: #e34948;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16161a;
+      --card: #1f1f23;
+      --text-primary: #ffffff;
+      --text-secondary: #c3c2b7;
+      --border: rgba(255,255,255,0.10);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    max-width: 800px;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+    line-height: 1.6;
+  }
+  h1 { font-size: 22px; font-weight: 500; margin: 0 0 4px; }
+  .subtitle { font-size: 14px; color: var(--text-secondary); margin: 0 0 2rem; }
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    margin-bottom: 1.5rem;
+  }
+  .control label {
+    font-size: 13px;
+    color: var(--text-secondary);
+    display: block;
+    margin-bottom: 6px;
+  }
+  .control label span { font-weight: 500; color: var(--text-primary); }
+  input[type="range"] { width: 100%; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 1.5rem;
+  }
+  .stat-card {
+    background: var(--card);
+    border-radius: 8px;
+    padding: 1rem;
+  }
+  .stat-card p:first-child {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin: 0 0 4px;
+  }
+  .stat-card p:last-child {
+    font-size: 22px;
+    font-weight: 500;
+    margin: 0;
+  }
+  .legend {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .chart-label {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin: 1.5rem 0 8px;
+  }
+  .chart-wrap { position: relative; width: 100%; height: 220px; }
+  .chart-wrap.small { height: 180px; }
+  footer {
+    margin-top: 2.5rem;
+    padding-top: 1.5rem;
+    border-top: 0.5px solid var(--border);
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  footer a { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<h1>Pairs trading simulator</h1>
+<p class="subtitle">Adjust strategy parameters and watch the signal, equity curve, and metrics update live. Companion to the <a href="https://github.com/frankiemarquez/pairs-trading-backtester" style="color: var(--accent);">pairs-trading-backtester</a> repo.</p>
+
+<div class="controls">
+  <div class="control">
+    <label>Lookback window: <span id="lb-out">20</span> days</label>
+    <input type="range" id="lb" min="5" max="60" step="1" value="20" />
+  </div>
+  <div class="control">
+    <label>Entry z-score: <span id="ez-out">2.0</span></label>
+    <input type="range" id="ez" min="1" max="3.5" step="0.1" value="2.0" />
+  </div>
+  <div class="control">
+    <label>Transaction cost: <span id="tc-out">5</span> bps</label>
+    <input type="range" id="tc" min="0" max="30" step="1" value="5" />
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat-card"><p>Total return</p><p id="stat-return">--</p></div>
+  <div class="stat-card"><p>Sharpe ratio</p><p id="stat-sharpe">--</p></div>
+  <div class="stat-card"><p>Max drawdown</p><p id="stat-dd">--</p></div>
+  <div class="stat-card"><p>Trades</p><p id="stat-trades">--</p></div>
+</div>
+
+<div class="legend">
+  <span><span class="swatch" style="background:#2a78d6;"></span>Pairs strategy</span>
+  <span><span class="swatch" style="background:#898781;"></span>Buy and hold benchmark</span>
+</div>
+<div class="chart-wrap">
+  <canvas id="equityChart" role="img" aria-label="Equity curve comparing the pairs trading strategy to a buy and hold benchmark">Equity curve chart</canvas>
+</div>
+
+<p class="chart-label">Spread z-score with entry and exit bands</p>
+<div class="chart-wrap small">
+  <canvas id="zChart" role="img" aria-label="Spread z-score over time with entry and exit threshold bands">Z-score chart</canvas>
+</div>
+
+<footer>
+  This is a simplified, in-browser illustration of the strategy for building intuition about parameter sensitivity.
+  It is <strong>not</strong> the rigorous backtest — the actual project enforces a strict train / validation / test split,
+  tests cointegration statistically before trading, and never tunes hyperparameters on the same data used to report
+  performance. See <code>main.py</code> in the repo for the full methodology.
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+function mulberry32(a) {
+  return function() {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    var t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function gauss(rng) {
+  var u = 0, v = 0;
+  while (u === 0) u = rng();
+  while (v === 0) v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+var N = 750;
+var rng = mulberry32(42);
+var A = [], B = [];
+var priceA = 100, spread = 0, theta = 0.3, muS = 0, sigmaS = 0.8, hedge = 1.5;
+for (var i = 0; i < N; i++) {
+  priceA = priceA * Math.exp((0.03 + 0.9 * gauss(rng)) / 100);
+  spread = spread + (theta * (muS - spread) + sigmaS * gauss(rng)) / 10;
+  var priceB = hedge * priceA + spread + 0.15 * gauss(rng);
+  A.push(priceA); B.push(Math.abs(priceB));
+}
+
+function ols(a, b) {
+  var n = a.length, sa = 0, sb = 0;
+  for (var i = 0; i < n; i++) { sa += a[i]; sb += b[i]; }
+  var ma = sa / n, mb = sb / n, num = 0, den = 0;
+  for (var i = 0; i < n; i++) { num += (a[i] - ma) * (b[i] - mb); den += (a[i] - ma) * (a[i] - ma); }
+  var beta = num / den, alpha = mb - beta * ma;
+  return { beta: beta, alpha: alpha };
+}
+
+var trainEnd = Math.floor(N * 0.5);
+var trainA = A.slice(0, trainEnd), trainB = B.slice(0, trainEnd);
+var fit = ols(trainA, trainB);
+
+var testA = A.slice(trainEnd), testB = B.slice(trainEnd);
+var testSpread = testA.map(function(a, i) { return testB[i] - fit.beta * a - fit.alpha; });
+
+function runBacktest(lookback, entryZ, costBps) {
+  var exitZ = 0.5, stopZ = 4.0;
+  var n = testSpread.length;
+  var z = new Array(n).fill(NaN);
+  for (var i = lookback; i < n; i++) {
+    var win = testSpread.slice(i - lookback, i);
+    var m = win.reduce(function(s, v) { return s + v; }, 0) / lookback;
+    var varr = win.reduce(function(s, v) { return s + (v - m) * (v - m); }, 0) / (lookback - 1);
+    var sd = Math.sqrt(varr);
+    z[i] = (testSpread[i] - m) / sd;
+  }
+  var pos = new Array(n).fill(0);
+  var cur = 0;
+  for (var i = 0; i < n; i++) {
+    if (isNaN(z[i])) { pos[i] = 0; continue; }
+    if (cur === 0) {
+      if (z[i] > entryZ) cur = -1;
+      else if (z[i] < -entryZ) cur = 1;
+    } else {
+      if (Math.abs(z[i]) < exitZ || Math.abs(z[i]) > stopZ) cur = 0;
+    }
+    pos[i] = cur;
+  }
+  var equity = [100000], bh = [100000];
+  var trades = 0;
+  for (var i = 1; i < n; i++) {
+    var retA = testA[i] / testA[i - 1] - 1;
+    var retB = testB[i] / testB[i - 1] - 1;
+    var lag = pos[i - 1];
+    var gross = lag * retB - lag * fit.beta * retA;
+    var changed = Math.abs(pos[i] - pos[i - 1]);
+    if (changed > 0) trades++;
+    var cost = changed * (1 + fit.beta) * (costBps / 10000);
+    var net = gross - cost;
+    equity.push(equity[i - 1] * (1 + net));
+    var bhRet = 0.5 * retA + 0.5 * retB;
+    bh.push(bh[i - 1] * (1 + bhRet));
+  }
+  var rets = [];
+  for (var i = 1; i < equity.length; i++) rets.push(equity[i] / equity[i - 1] - 1);
+  var meanR = rets.reduce(function(s, v) { return s + v; }, 0) / rets.length;
+  var sdR = Math.sqrt(rets.reduce(function(s, v) { return s + (v - meanR) * (v - meanR); }, 0) / rets.length);
+  var sharpe = sdR > 0 ? (meanR / sdR) * Math.sqrt(252) : 0;
+  var peak = equity[0], maxDd = 0;
+  for (var i = 0; i < equity.length; i++) {
+    peak = Math.max(peak, equity[i]);
+    maxDd = Math.min(maxDd, equity[i] / peak - 1);
+  }
+  var totalReturn = equity[equity.length - 1] / equity[0] - 1;
+  return { equity: equity, bh: bh, z: z, sharpe: sharpe, maxDd: maxDd, totalReturn: totalReturn, trades: trades };
+}
+
+var equityChart, zChart;
+function labelsFor(n) { return Array.from({length: n}, function(_, i) { return i; }); }
+
+function render() {
+  var lookback = parseInt(document.getElementById('lb').value);
+  var entryZ = parseFloat(document.getElementById('ez').value);
+  var costBps = parseFloat(document.getElementById('tc').value);
+  document.getElementById('lb-out').textContent = lookback;
+  document.getElementById('ez-out').textContent = entryZ.toFixed(1);
+  document.getElementById('tc-out').textContent = costBps;
+
+  var r = runBacktest(lookback, entryZ, costBps);
+  document.getElementById('stat-return').textContent = (r.totalReturn * 100).toFixed(2) + '%';
+  document.getElementById('stat-sharpe').textContent = r.sharpe.toFixed(2);
+  document.getElementById('stat-dd').textContent = (r.maxDd * 100).toFixed(2) + '%';
+  document.getElementById('stat-trades').textContent = r.trades;
+
+  var labels = labelsFor(r.equity.length);
+  if (!equityChart) {
+    equityChart = new Chart(document.getElementById('equityChart'), {
+      type: 'line',
+      data: { labels: labels, datasets: [
+        { label: 'Pairs strategy', data: r.equity, borderColor: '#2a78d6', borderWidth: 2, pointRadius: 0 },
+        { label: 'Buy and hold', data: r.bh, borderColor: '#898781', borderWidth: 2, pointRadius: 0 }
+      ]},
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+        scales: { x: { display: false }, y: { ticks: { callback: function(v) { return '$' + Math.round(v / 1000) + 'k'; } } } } }
+    });
+  } else {
+    equityChart.data.labels = labels;
+    equityChart.data.datasets[0].data = r.equity;
+    equityChart.data.datasets[1].data = r.bh;
+    equityChart.update();
+  }
+
+  var zLabels = labelsFor(r.z.length);
+  var entryLine = r.z.map(function() { return entryZ; });
+  var entryLineNeg = r.z.map(function() { return -entryZ; });
+  if (!zChart) {
+    zChart = new Chart(document.getElementById('zChart'), {
+      type: 'line',
+      data: { labels: zLabels, datasets: [
+        { label: 'Z-score', data: r.z, borderColor: '#4a3aa7', borderWidth: 1.5, pointRadius: 0 },
+        { label: 'Entry band', data: entryLine, borderColor: '#e34948', borderWidth: 1, pointRadius: 0, borderDash: [4, 4] },
+        { label: 'Entry band neg', data: entryLineNeg, borderColor: '#e34948', borderWidth: 1, pointRadius: 0, borderDash: [4, 4] }
+      ]},
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+        scales: { x: { display: false } } }
+    });
+  } else {
+    zChart.data.labels = zLabels;
+    zChart.data.datasets[0].data = r.z;
+    zChart.data.datasets[1].data = entryLine;
+    zChart.data.datasets[2].data = entryLineNeg;
+    zChart.update();
+  }
+}
+
+['lb', 'ez', 'tc'].forEach(function(id) {
+  document.getElementById(id).addEventListener('input', render);
+});
+render();
+</script>
+</body>
+</html>

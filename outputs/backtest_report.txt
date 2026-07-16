@@ -1,0 +1,39 @@
+PAIRS TRADING STRATEGY - BACKTEST REPORT
+=========================================
+
+Train period: 2020-10-16 -> 2023-08-31
+Val period:   2023-09-01 -> 2025-02-06
+Test period:  2025-02-07 -> 2026-07-16
+
+Cointegration (fit on train only):
+  Hedge ratio:            1.4886
+  Engle-Granger p-value:  0.0262
+  Spread half-life:       3.5 days
+
+Hyperparameter tuning (validation set only):
+  Best lookback:          20
+  Best entry_z:           2.0
+  Validation Sharpe:      1.05
+
+Strategy performance (test set, evaluated once):
+Total Return:         3.03%
+CAGR:                 2.03%
+Annualized Vol:       3.57%
+Sharpe Ratio:          0.58
+Sortino Ratio:         0.52
+Max Drawdown:        -2.34%
+Calmar Ratio:          0.87
+Win Rate (days):     43.33%
+Number of Trades:        28
+
+Buy & Hold benchmark (test set):
+Total Return:         3.44%
+CAGR:                 2.30%
+Annualized Vol:      15.18%
+Sharpe Ratio:          0.23
+Sortino Ratio:         0.37
+Max Drawdown:       -15.25%
+Calmar Ratio:          0.15
+Win Rate (days):     50.53%
+Number of Trades:         0
+

@@ -1,0 +1,42 @@
+PAIRS TRADING STRATEGY - REAL DATA BACKTEST REPORT
+===================================================
+
+Pair: MSFT vs INTC (only pair to pass screening out of 15 DJIA sector pairs)
+
+Data range: 2006-01-03 -> 2017-12-29
+Train: 2006-01-03 -> 2011-12-29
+Val:   2011-12-30 -> 2014-12-31
+Test:  2015-01-02 -> 2017-12-29
+
+Cointegration (fit on train only):
+  Hedge ratio:            0.6621
+  Engle-Granger p-value:  0.0118
+  Spread half-life:       38.9 days
+
+Hyperparameter tuning (validation set only):
+  Best lookback:          15
+  Best entry_z:           1.5
+  Validation Sharpe:      0.68
+
+Strategy performance (test set, evaluated once):
+Total Return:       -11.43%
+CAGR:                -3.97%
+Annualized Vol:      13.19%
+Sharpe Ratio:         -0.24
+Sortino Ratio:        -0.30
+Max Drawdown:       -23.36%
+Calmar Ratio:         -0.17
+Win Rate (days):     42.73%
+Number of Trades:        85
+
+Buy & Hold benchmark (test set):
+Total Return:        54.88%
+CAGR:                15.72%
+Annualized Vol:      19.49%
+Sharpe Ratio:          0.85
+Sortino Ratio:         1.16
+Max Drawdown:       -22.14%
+Calmar Ratio:          0.71
+Win Rate (days):     50.53%
+Number of Trades:         0
+
