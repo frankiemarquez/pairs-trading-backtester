@@ -20,6 +20,7 @@ Or pass tickers directly as arguments:
 
 import sys
 import os
+import json
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "src"))
 
@@ -63,12 +64,16 @@ def get_inputs():
         ticker_a, ticker_b = sys.argv[1].upper(), sys.argv[2].upper()
         start = sys.argv[3] if len(sys.argv) > 3 else "2015-01-01"
         end = sys.argv[4] if len(sys.argv) > 4 else None
+        if end and end.strip().lower() == "today":
+            end = None
         return ticker_a, ticker_b, start, end
 
     ticker_a = input("First ticker (e.g. MSFT): ").strip().upper()
     ticker_b = input("Second ticker (e.g. INTC): ").strip().upper()
-    start = input("Start date [2015-01-01]: ").strip() or "2015-01-01"
-    end = input("End date [today]: ").strip() or None
+    start = input("Start date, e.g. 2015-01-01 (leave blank for 2015-01-01): ").strip() or "2015-01-01"
+    end = input("End date, e.g. 2024-01-01 (leave blank for today): ").strip() or None
+    if end and end.strip().lower() == "today":
+        end = None
     return ticker_a, ticker_b, start, end
 
 
@@ -186,6 +191,23 @@ def main():
     plt.savefig(plot_path, dpi=150)
     print(f"\nSaved report to outputs/backtest_report_{slug}.txt")
     print(f"Saved plots to {plot_path}")
+
+    viewer_data = {
+        "ticker_a": ticker_a,
+        "ticker_b": ticker_b,
+        "dates": [d.strftime("%Y-%m-%d") for d in test.index],
+        "a": [round(x, 4) for x in test["A"].tolist()],
+        "b": [round(x, 4) for x in test["B"].tolist()],
+        "hedge_ratio": round(coint_result.hedge_ratio, 6),
+        "intercept": round(coint_result.intercept, 6),
+        "default_lookback": best_params.lookback,
+        "default_entry_z": best_params.entry_z,
+    }
+    viewer_path = f"outputs/{slug}_viewer_data.json"
+    with open(viewer_path, "w") as f:
+        json.dump(viewer_data, f)
+    print(f"Saved viewer data to {viewer_path}")
+    print(f"Open docs/ticker_viewer.html and load this file to explore it visually.")
 
 
 if __name__ == "__main__":

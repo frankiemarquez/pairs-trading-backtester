@@ -24,7 +24,8 @@ pairs_trading/
 ├── data/                    # real price CSVs used by main_real_data.py
 ├── docs/
 │   ├── simulator.html       # interactive browser demo, simulated data
-│   └── real_data_viewer.html # interactive browser demo, real MSFT/INTC data
+│   ├── real_data_viewer.html # interactive browser demo, real MSFT/INTC data
+│   └── ticker_viewer.html   # loads a JSON file exported by main_interactive.py for any pair
 └── outputs/                 # generated reports and plots
 ```
 
@@ -71,7 +72,7 @@ python main_interactive.py MSFT INTC
 python main_interactive.py XLE XOP 2010-01-01 2023-01-01
 ```
 
-It runs the full pipeline: cointegration test on the train period, hyperparameter tuning on validation, and a single evaluation on the held-out test period, then saves a report and plot named for the ticker pair.
+It runs the full pipeline: cointegration test on the train period, hyperparameter tuning on validation, and a single evaluation on the held-out test period, then saves a report and plot named for the ticker pair. It also saves a small JSON file (`outputs/{ticker_a}_{ticker_b}_viewer_data.json`) with the test-period prices and fitted hedge ratio, which `docs/ticker_viewer.html` can load to give the same slider-based exploration as the other two viewers, for whatever pair was just downloaded. The viewer reads the JSON file locally through a file picker rather than fetching from Yahoo Finance directly in the browser, since Yahoo's data endpoints don't allow direct browser access.
 
 ## Real data results: MSFT vs INTC, 2006 to 2018
 

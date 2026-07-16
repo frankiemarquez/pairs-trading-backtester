@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pairs trading viewer</title>
+<style>
+  :root {
+    --bg: #fcfcfb;
+    --card: #f1f0ed;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --border: rgba(11,11,11,0.10);
+    --accent: #2a78d6;
+    --gray: #898781;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16161a;
+      --card: #1f1f23;
+      --text-primary: #ffffff;
+      --text-secondary: #c3c2b7;
+      --border: rgba(255,255,255,0.10);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    max-width: 800px;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+    line-height: 1.6;
+  }
+  h1 { font-size: 22px; font-weight: 500; margin: 0 0 4px; }
+  .subtitle { font-size: 14px; color: var(--text-secondary); margin: 0 0 2rem; }
+  .upload-box {
+    background: var(--card);
+    border-radius: 8px;
+    padding: 1.5rem;
+    text-align: center;
+    margin-bottom: 1.5rem;
+    border: 1px dashed var(--border);
+  }
+  .upload-box p { margin: 0 0 12px; font-size: 14px; color: var(--text-secondary); }
+  input[type="file"] {
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  #app { display: none; }
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    margin-bottom: 1.5rem;
+  }
+  .control label {
+    font-size: 13px;
+    color: var(--text-secondary);
+    display: block;
+    margin-bottom: 6px;
+  }
+  .control label span { font-weight: 500; color: var(--text-primary); }
+  input[type="range"] { width: 100%; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 1.5rem;
+  }
+  .stat-card {
+    background: var(--card);
+    border-radius: 8px;
+    padding: 1rem;
+  }
+  .stat-card p:first-child {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin: 0 0 4px;
+  }
+  .stat-card p:last-child {
+    font-size: 22px;
+    font-weight: 500;
+    margin: 0;
+  }
+  .legend {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .chart-label {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin: 1.5rem 0 8px;
+  }
+  .chart-wrap { position: relative; width: 100%; height: 220px; }
+  .chart-wrap.small { height: 180px; }
+  .info-box {
+    background: var(--card);
+    border-radius: 8px;
+    padding: 1rem;
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 1.5rem;
+  }
+  .info-box strong { color: var(--text-primary); font-weight: 500; }
+  #error-msg {
+    color: #a32d2d;
+    font-size: 13px;
+    margin-top: 8px;
+    display: none;
+  }
+</style>
+</head>
+<body>
+
+<h1>Pairs trading viewer</h1>
+<p class="subtitle">Load a viewer data file exported by main_interactive.py to explore any ticker pair.</p>
+
+<div class="upload-box">
+  <p>Select a file like outputs/msft_intc_viewer_data.json</p>
+  <input type="file" id="fileInput" accept=".json" />
+  <p id="error-msg">Could not read that file. Make sure it's a viewer data JSON file exported by main_interactive.py.</p>
+</div>
+
+<div id="app">
+  <div class="info-box" id="infoBox"></div>
+
+  <div class="controls">
+    <div class="control">
+      <label>Lookback window: <span id="lb-out">20</span> days</label>
+      <input type="range" id="lb" min="5" max="60" step="1" value="20" />
+    </div>
+    <div class="control">
+      <label>Entry z-score: <span id="ez-out">2.0</span></label>
+      <input type="range" id="ez" min="1" max="3.5" step="0.1" value="2.0" />
+    </div>
+    <div class="control">
+      <label>Transaction cost: <span id="tc-out">5</span> bps</label>
+      <input type="range" id="tc" min="0" max="30" step="1" value="5" />
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat-card"><p>Total return</p><p id="stat-return">--</p></div>
+    <div class="stat-card"><p>Sharpe ratio</p><p id="stat-sharpe">--</p></div>
+    <div class="stat-card"><p>Max drawdown</p><p id="stat-dd">--</p></div>
+    <div class="stat-card"><p>Trades</p><p id="stat-trades">--</p></div>
+  </div>
+
+  <div class="legend" id="equityLegend"></div>
+  <div class="chart-wrap">
+    <canvas id="equityChart" role="img" aria-label="Equity curve comparing the pairs trading strategy to a buy and hold benchmark">Equity curve chart</canvas>
+  </div>
+
+  <p class="chart-label">Spread z-score with entry and exit bands</p>
+  <div class="chart-wrap small">
+    <canvas id="zChart" role="img" aria-label="Spread z-score over time with entry and exit threshold bands">Z-score chart</canvas>
+  </div>
+
+  <p class="chart-label" id="priceLabel">Prices, test period</p>
+  <div class="chart-wrap small">
+    <canvas id="priceChart" role="img" aria-label="Daily closing prices for both tickers during the test period">Price chart</canvas>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+var EMBEDDED = null;
+var equityChart, zChart, priceChart;
+
+document.getElementById('fileInput').addEventListener('change', function(e) {
+  var file = e.target.files[0];
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function(evt) {
+    try {
+      EMBEDDED = JSON.parse(evt.target.result);
+      if (!EMBEDDED.a || !EMBEDDED.b || !EMBEDDED.dates) throw new Error('missing fields');
+      document.getElementById('error-msg').style.display = 'none';
+      initApp();
+    } catch (err) {
+      document.getElementById('error-msg').style.display = 'block';
+    }
+  };
+  reader.readAsText(file);
+});
+
+function initApp() {
+  document.getElementById('app').style.display = 'block';
+  document.getElementById('infoBox').innerHTML =
+    'Pair: <strong>' + EMBEDDED.ticker_a + ' vs ' + EMBEDDED.ticker_b + '</strong><br/>' +
+    'Hedge ratio (from train period): <strong>' + EMBEDDED.hedge_ratio + '</strong><br/>' +
+    'Test period: <strong>' + EMBEDDED.dates[0] + '</strong> to <strong>' + EMBEDDED.dates[EMBEDDED.dates.length - 1] + '</strong> (' + EMBEDDED.dates.length + ' trading days)';
+  document.getElementById('priceLabel').textContent = EMBEDDED.ticker_a + ' and ' + EMBEDDED.ticker_b + ' prices, test period';
+  document.getElementById('equityLegend').innerHTML =
+    '<span><span class="swatch" style="background:#2a78d6;"></span>Pairs strategy</span>' +
+    '<span><span class="swatch" style="background:#898781;"></span>Buy and hold (' + EMBEDDED.ticker_a + ' + ' + EMBEDDED.ticker_b + ')</span>';
+
+  document.getElementById('lb').value = EMBEDDED.default_lookback || 20;
+  document.getElementById('ez').value = EMBEDDED.default_entry_z || 2.0;
+
+  render();
+}
+
+function runBacktest(lookback, entryZ, costBps) {
+  var testA = EMBEDDED.a;
+  var testB = EMBEDDED.b;
+  var hedgeRatio = EMBEDDED.hedge_ratio;
+  var intercept = EMBEDDED.intercept;
+  var testSpread = testA.map(function(a, i) { return testB[i] - hedgeRatio * a - intercept; });
+
+  var exitZ = 0.5, stopZ = 4.0;
+  var n = testSpread.length;
+  var z = new Array(n).fill(NaN);
+  for (var i = lookback; i < n; i++) {
+    var win = testSpread.slice(i - lookback, i);
+    var m = win.reduce(function(s, v) { return s + v; }, 0) / lookback;
+    var varr = win.reduce(function(s, v) { return s + (v - m) * (v - m); }, 0) / (lookback - 1);
+    var sd = Math.sqrt(varr);
+    z[i] = (testSpread[i] - m) / sd;
+  }
+  var pos = new Array(n).fill(0);
+  var cur = 0;
+  for (var i = 0; i < n; i++) {
+    if (isNaN(z[i])) { pos[i] = 0; continue; }
+    if (cur === 0) {
+      if (z[i] > entryZ) cur = -1;
+      else if (z[i] < -entryZ) cur = 1;
+    } else {
+      if (Math.abs(z[i]) < exitZ || Math.abs(z[i]) > stopZ) cur = 0;
+    }
+    pos[i] = cur;
+  }
+  var equity = [100000], bh = [100000];
+  var trades = 0;
+  for (var i = 1; i < n; i++) {
+    var retA = testA[i] / testA[i - 1] - 1;
+    var retB = testB[i] / testB[i - 1] - 1;
+    var lag = pos[i - 1];
+    var gross = lag * retB - lag * hedgeRatio * retA;
+    var changed = Math.abs(pos[i] - pos[i - 1]);
+    if (changed > 0) trades++;
+    var cost = changed * (1 + hedgeRatio) * (costBps / 10000);
+    var net = gross - cost;
+    equity.push(equity[i - 1] * (1 + net));
+    var bhRet = 0.5 * retA + 0.5 * retB;
+    bh.push(bh[i - 1] * (1 + bhRet));
+  }
+  var rets = [];
+  for (var i = 1; i < equity.length; i++) rets.push(equity[i] / equity[i - 1] - 1);
+  var meanR = rets.reduce(function(s, v) { return s + v; }, 0) / rets.length;
+  var sdR = Math.sqrt(rets.reduce(function(s, v) { return s + (v - meanR) * (v - meanR); }, 0) / rets.length);
+  var sharpe = sdR > 0 ? (meanR / sdR) * Math.sqrt(252) : 0;
+  var peak = equity[0], maxDd = 0;
+  for (var i = 0; i < equity.length; i++) {
+    peak = Math.max(peak, equity[i]);
+    maxDd = Math.min(maxDd, equity[i] / peak - 1);
+  }
+  var totalReturn = equity[equity.length - 1] / equity[0] - 1;
+  return { equity: equity, bh: bh, z: z, sharpe: sharpe, maxDd: maxDd, totalReturn: totalReturn, trades: trades };
+}
+
+function render() {
+  var lookback = parseInt(document.getElementById('lb').value);
+  var entryZ = parseFloat(document.getElementById('ez').value);
+  var costBps = parseFloat(document.getElementById('tc').value);
+  document.getElementById('lb-out').textContent = lookback;
+  document.getElementById('ez-out').textContent = entryZ.toFixed(1);
+  document.getElementById('tc-out').textContent = costBps;
+
+  var r = runBacktest(lookback, entryZ, costBps);
+  document.getElementById('stat-return').textContent = (r.totalReturn * 100).toFixed(2) + '%';
+  document.getElementById('stat-sharpe').textContent = r.sharpe.toFixed(2);
+  document.getElementById('stat-dd').textContent = (r.maxDd * 100).toFixed(2) + '%';
+  document.getElementById('stat-trades').textContent = r.trades;
+
+  var testDates = EMBEDDED.dates;
+
+  if (!equityChart) {
+    equityChart = new Chart(document.getElementById('equityChart'), {
+      type: 'line',
+      data: { labels: testDates, datasets: [
+        { label: 'Pairs strategy', data: r.equity, borderColor: '#2a78d6', borderWidth: 2, pointRadius: 0 },
+        { label: 'Buy and hold', data: r.bh, borderColor: '#898781', borderWidth: 2, pointRadius: 0 }
+      ]},
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+        scales: { x: { display: false }, y: { ticks: { callback: function(v) { return '$' + Math.round(v / 1000) + 'k'; } } } } }
+    });
+  } else {
+    equityChart.data.labels = testDates;
+    equityChart.data.datasets[0].data = r.equity;
+    equityChart.data.datasets[1].data = r.bh;
+    equityChart.update();
+  }
+
+  var entryLine = r.z.map(function() { return entryZ; });
+  var entryLineNeg = r.z.map(function() { return -entryZ; });
+  if (!zChart) {
+    zChart = new Chart(document.getElementById('zChart'), {
+      type: 'line',
+      data: { labels: testDates, datasets: [
+        { label: 'Z-score', data: r.z, borderColor: '#4a3aa7', borderWidth: 1.5, pointRadius: 0 },
+        { label: 'Entry band', data: entryLine, borderColor: '#e34948', borderWidth: 1, pointRadius: 0, borderDash: [4, 4] },
+        { label: 'Entry band neg', data: entryLineNeg, borderColor: '#e34948', borderWidth: 1, pointRadius: 0, borderDash: [4, 4] }
+      ]},
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+        scales: { x: { display: false } } }
+    });
+  } else {
+    zChart.data.labels = testDates;
+    zChart.data.datasets[0].data = r.z;
+    zChart.data.datasets[1].data = entryLine;
+    zChart.data.datasets[2].data = entryLineNeg;
+    zChart.update();
+  }
+
+  if (!priceChart) {
+    priceChart = new Chart(document.getElementById('priceChart'), {
+      type: 'line',
+      data: { labels: testDates, datasets: [
+        { label: EMBEDDED.ticker_a, data: EMBEDDED.a, borderColor: '#2a78d6', borderWidth: 1.5, pointRadius: 0 },
+        { label: EMBEDDED.ticker_b, data: EMBEDDED.b, borderColor: '#e87ba4', borderWidth: 1.5, pointRadius: 0 }
+      ]},
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+        scales: { x: { display: false } } }
+    });
+  } else {
+    priceChart.data.labels = testDates;
+    priceChart.data.datasets[0].data = EMBEDDED.a;
+    priceChart.data.datasets[0].label = EMBEDDED.ticker_a;
+    priceChart.data.datasets[1].data = EMBEDDED.b;
+    priceChart.data.datasets[1].label = EMBEDDED.ticker_b;
+    priceChart.update();
+  }
+}
+
+['lb', 'ez', 'tc'].forEach(function(id) {
+  document.getElementById(id).addEventListener('input', function() {
+    if (EMBEDDED) render();
+  });
+});
+</script>
+</body>
+</html>
