@@ -30,33 +30,11 @@ import pandas as pd
 
 from data_loader import load_yahoo_pair
 from cointegration import test_cointegration, half_life_of_mean_reversion
-from strategy import StrategyParams, generate_signals
-from backtester import BacktestParams, run_backtest, train_val_test_split
-from metrics import compute_performance, compute_drawdown_series
-
-
-def build_spread(prices, hedge_ratio, intercept):
-    return prices["B"] - hedge_ratio * prices["A"] - intercept
-
-
-def backtest_with_params(prices, hedge_ratio, intercept, strategy_params, transaction_cost_bps=5.0):
-    spread = build_spread(prices, hedge_ratio, intercept)
-    signals = generate_signals(spread, strategy_params)
-    bt_params = BacktestParams(hedge_ratio=hedge_ratio, transaction_cost_bps=transaction_cost_bps)
-    results = run_backtest(prices, signals, bt_params)
-    report = compute_performance(results["net_return"], results["equity"], results["position"])
-    return results, report
-
-
-def tune_on_validation(val_prices, hedge_ratio, intercept):
-    best_params, best_sharpe = None, -np.inf
-    for lookback in (10, 15, 20, 30, 45, 60):
-        for entry_z in (1.5, 2.0, 2.5):
-            params = StrategyParams(lookback=lookback, entry_z=entry_z, exit_z=0.5, stop_z=4.0)
-            _, report = backtest_with_params(val_prices, hedge_ratio, intercept, params)
-            if not np.isnan(report.sharpe) and report.sharpe > best_sharpe:
-                best_sharpe, best_params = report.sharpe, params
-    return best_params, best_sharpe
+from strategy import StrategyParams
+from backtester import train_val_test_split
+from metrics import compute_drawdown_series
+from pipeline import (backtest_with_params, buy_and_hold, max_holding_from_half_life,
+                      tune_on_validation)
 
 
 def get_inputs():
@@ -116,20 +94,21 @@ def main():
         print("The pipeline stops here rather than trading a relationship that isn't there.\n")
         return
 
-    best_params, val_sharpe = tune_on_validation(val, coint_result.hedge_ratio, coint_result.intercept)
+    base_params = StrategyParams(exit_z=0.5, stop_z=4.0,
+                                 max_holding_days=max_holding_from_half_life(half_life))
+    best_params, val_sharpe, n_tried = tune_on_validation(
+        val, coint_result.hedge_ratio, coint_result.intercept, base_params, warmup_prices=train)
     print("=== Hyperparameter Tuning (validation set only) ===")
     print(f"Best lookback / entry_z:   {best_params.lookback} / {best_params.entry_z}")
-    print(f"Validation Sharpe:         {val_sharpe:.2f}\n")
+    print(f"Validation Sharpe:         {val_sharpe:.2f} (best of {n_tried} configurations, so biased upward)\n")
 
-    results, report = backtest_with_params(test, coint_result.hedge_ratio, coint_result.intercept, best_params)
-    signals = generate_signals(build_spread(test, coint_result.hedge_ratio, coint_result.intercept), best_params)
+    results, report, signals = backtest_with_params(
+        test, coint_result.hedge_ratio, coint_result.intercept, best_params, warmup_prices=val)
 
     print("=== Final Out-of-Sample Performance (test set, touched once) ===")
     print(report)
 
-    bh_return = 0.5 * test["A"].pct_change().fillna(0) + 0.5 * test["B"].pct_change().fillna(0)
-    bh_equity = (1 + bh_return).cumprod() * 100_000.0
-    bh_report = compute_performance(bh_return, bh_equity, pd.Series(0, index=bh_return.index))
+    bh_equity, bh_report = buy_and_hold(test)
     print(f"=== Benchmark: Buy & Hold 50/50 Basket ({ticker_a} + {ticker_b}) ===")
     print(bh_report)
 
@@ -148,7 +127,8 @@ def main():
         "Hyperparameter tuning (validation set only):\n"
         f"  Best lookback:          {best_params.lookback}\n"
         f"  Best entry_z:           {best_params.entry_z}\n"
-        f"  Validation Sharpe:      {val_sharpe:.2f}\n\n"
+        f"  Validation Sharpe:      {val_sharpe:.2f} (best of {n_tried})\n"
+        f"  Max holding days:       {best_params.max_holding_days}\n\n"
         "Strategy performance (test set, evaluated once):\n"
         f"{report}\n"
         "Buy & Hold benchmark (test set):\n"

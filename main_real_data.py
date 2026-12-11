@@ -29,9 +29,15 @@ import pandas as pd
 
 from data_loader import load_csv_pair
 from cointegration import test_cointegration, half_life_of_mean_reversion
-from strategy import StrategyParams, generate_signals
-from backtester import BacktestParams, run_backtest, train_val_test_split
-from metrics import compute_performance, compute_drawdown_series
+from strategy import StrategyParams
+from backtester import train_val_test_split
+from metrics import compute_drawdown_series
+from pipeline import (backtest_with_params, backtest_walk_forward, buy_and_hold,
+                      max_holding_from_half_life, tune_on_validation, tune_walk_forward)
+from rolling import rolling_cointegration
+
+ROLLING_WINDOW = 252   # trailing days per rolling Engle-Granger test (about one year)
+ROLLING_STEP = 21      # refit about once a month
 
 
 SCREENING_RESULTS = [
@@ -53,34 +59,10 @@ SCREENING_RESULTS = [
 ]
 
 
-def build_spread(prices, hedge_ratio, intercept):
-    return prices["B"] - hedge_ratio * prices["A"] - intercept
-
-
-def backtest_with_params(prices, hedge_ratio, intercept, strategy_params, transaction_cost_bps=5.0):
-    spread = build_spread(prices, hedge_ratio, intercept)
-    signals = generate_signals(spread, strategy_params)
-    bt_params = BacktestParams(hedge_ratio=hedge_ratio, transaction_cost_bps=transaction_cost_bps)
-    results = run_backtest(prices, signals, bt_params)
-    report = compute_performance(results["net_return"], results["equity"], results["position"])
-    return results, report
-
-
-def tune_on_validation(val_prices, hedge_ratio, intercept):
-    best_params, best_sharpe = None, -np.inf
-    for lookback in (10, 15, 20, 30, 45, 60):
-        for entry_z in (1.5, 2.0, 2.5):
-            params = StrategyParams(lookback=lookback, entry_z=entry_z, exit_z=0.5, stop_z=4.0)
-            _, report = backtest_with_params(val_prices, hedge_ratio, intercept, params)
-            if not np.isnan(report.sharpe) and report.sharpe > best_sharpe:
-                best_sharpe, best_params = report.sharpe, params
-    return best_params, best_sharpe
-
-
 def main():
     os.makedirs("outputs", exist_ok=True)
 
-    print("=== Pair Screening (full sample, 15 DJIA sector pairs) ===")
+    print("=== Pair Screening (precomputed, full sample, 15 DJIA sector pairs) ===")
     print(f"{'Pair':<15}{'EG p-value':<12}{'Cointegrated?'}")
     for a, b, pval, is_coint in SCREENING_RESULTS:
         print(f"{a+'/'+b:<15}{pval:<12}{is_coint}")
@@ -88,6 +70,17 @@ def main():
         "\nOnly MSFT/INTC passes at the 5% level. Note XOM/CVX -- a pair "
         "that looks like a natural candidate on sector logic alone -- does "
         "NOT pass. This is why you test rather than assume.\n"
+    )
+    n_pairs = len(SCREENING_RESULTS)
+    print(
+        f"Two caveats on this table. (1) The p-values are precomputed on the "
+        f"full 2006-2017 sample, which includes the test period, so the pair "
+        f"was selected using data the backtest later trades on. A clean "
+        f"version screens on the train period only. (2) Testing {n_pairs} pairs "
+        f"at 5% gives about {0.05 * n_pairs:.2f} false positives by chance, so "
+        f"one pass is what you'd expect even with zero real cointegration. "
+        f"A Bonferroni threshold would be {0.05 / n_pairs:.4f}, which MSFT/INTC "
+        f"(p = 0.022) does not clear.\n"
     )
 
     # ---- 1. Load REAL data --------------------------------------------------
@@ -117,23 +110,38 @@ def main():
         return
 
     # ---- 4. Tune on VALIDATION only -------------------------------------------
-    best_params, val_sharpe = tune_on_validation(val, coint_result.hedge_ratio, coint_result.intercept)
+    base_params = StrategyParams(exit_z=0.5, stop_z=4.0,
+                                 max_holding_days=max_holding_from_half_life(half_life))
+    best_params, val_sharpe, n_tried = tune_on_validation(
+        val, coint_result.hedge_ratio, coint_result.intercept, base_params, warmup_prices=train)
     print("=== Hyperparameter Tuning (validation set only) ===")
     print(f"Best lookback / entry_z:   {best_params.lookback} / {best_params.entry_z}")
-    print(f"Validation Sharpe:         {val_sharpe:.2f}\n")
+    print(f"Validation Sharpe:         {val_sharpe:.2f} (best of {n_tried} configurations, so biased upward)\n")
 
     # ---- 5. Evaluate ONCE on test ---------------------------------------------
-    results, report = backtest_with_params(test, coint_result.hedge_ratio, coint_result.intercept, best_params)
-    signals = generate_signals(build_spread(test, coint_result.hedge_ratio, coint_result.intercept), best_params)
+    results, report, signals = backtest_with_params(
+        test, coint_result.hedge_ratio, coint_result.intercept, best_params, warmup_prices=val)
 
     print("=== Final Out-of-Sample Performance (test set, touched once) ===")
     print(report)
 
-    bh_return = 0.5 * test["A"].pct_change().fillna(0) + 0.5 * test["B"].pct_change().fillna(0)
-    bh_equity = (1 + bh_return).cumprod() * 100_000.0
-    bh_report = compute_performance(bh_return, bh_equity, pd.Series(0, index=bh_return.index))
+    bh_equity, bh_report = buy_and_hold(test)
     print("=== Benchmark: Buy & Hold 50/50 Basket (MSFT + INTC) ===")
     print(bh_report)
+
+    # ---- 6. Walk-forward: re-test cointegration on a rolling window ----------
+    # Each fit uses only data up to its own date, so this is still out of sample.
+    # New trades open only while the latest rolling test passes.
+    fits = rolling_cointegration(prices, ROLLING_WINDOW, ROLLING_STEP)
+    i_val, i_test = len(train), len(train) + len(val)
+    wf_params, wf_val_sharpe, _ = tune_walk_forward(prices, fits, i_val, i_test, base_params, level=0.05, gate=True)
+    wf_results, wf_report, wf_signals = backtest_walk_forward(prices, fits, i_test, len(prices), wf_params,
+                                                              level=0.05, gate=True)
+    test_fits = fits[fits.index >= test.index[0]]
+    print(f"=== Walk-forward (rolling {ROLLING_WINDOW}-day test, refit every {ROLLING_STEP} days) ===")
+    print(f"Rolling tests passing at 5% during test: {(test_fits.pvalue < 0.05).mean():.0%} of {len(test_fits)}")
+    print(f"Tuned lookback / entry_z:  {wf_params.lookback} / {wf_params.entry_z} (validation Sharpe {wf_val_sharpe:.2f})")
+    print(wf_report)
 
     report_text = (
         "PAIRS TRADING STRATEGY - REAL DATA BACKTEST REPORT\n"
@@ -150,17 +158,22 @@ def main():
         "Hyperparameter tuning (validation set only):\n"
         f"  Best lookback:          {best_params.lookback}\n"
         f"  Best entry_z:           {best_params.entry_z}\n"
-        f"  Validation Sharpe:      {val_sharpe:.2f}\n\n"
+        f"  Validation Sharpe:      {val_sharpe:.2f} (best of {n_tried})\n"
+        f"  Max holding days:       {best_params.max_holding_days}\n\n"
         "Strategy performance (test set, evaluated once):\n"
         f"{report}\n"
         "Buy & Hold benchmark (test set):\n"
         f"{bh_report}\n"
+        f"Walk-forward, rolling {ROLLING_WINDOW}-day cointegration test refit every {ROLLING_STEP} days,\n"
+        f"trading only while the latest test passes at 5% "
+        f"({(test_fits.pvalue < 0.05).mean():.0%} of test-period fits passed):\n"
+        f"{wf_report}\n"
     )
     with open("outputs/backtest_report_real_data.txt", "w") as f:
         f.write(report_text)
 
     # ---- 6. Plots --------------------------------------------------------------
-    fig, axes = plt.subplots(4, 1, figsize=(11, 14), sharex=False)
+    fig, axes = plt.subplots(5, 1, figsize=(11, 17), sharex=False)
 
     axes[0].plot(train.index, train["A"], label="MSFT (train)", color="tab:blue")
     axes[0].plot(train.index, train["B"], label="INTC (train)", color="tab:orange")
@@ -188,6 +201,14 @@ def main():
     dd = compute_drawdown_series(results["equity"])
     axes[3].fill_between(dd.index, dd, 0, color="tab:red", alpha=0.4)
     axes[3].set_title("Drawdown (Test Set)")
+
+    axes[4].plot(fits.index, fits["pvalue"], color="black", linewidth=1.2)
+    axes[4].axhline(0.05, color="red", linestyle="--", linewidth=1, label="5% level")
+    axes[4].axvline(val.index[0], color="gray", linestyle=":", linewidth=1)
+    axes[4].axvline(test.index[0], color="black", linestyle=":", linewidth=1)
+    axes[4].set_yscale("log")
+    axes[4].set_title(f"Rolling {ROLLING_WINDOW}-day Engle-Granger p-value (below the line = cointegrated)")
+    axes[4].legend(fontsize=8)
 
     plt.tight_layout()
     plt.savefig("outputs/backtest_plots_real_data.png", dpi=150)

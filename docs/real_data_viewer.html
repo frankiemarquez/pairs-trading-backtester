@@ -162,23 +162,31 @@ var testSpread = testA.map(function(a, i) { return testB[i] - hedgeRatio * a - i
 function runBacktest(lookback, entryZ, costBps) {
   var exitZ = 0.5, stopZ = 4.0;
   var n = testSpread.length;
-  var z = new Array(n).fill(NaN);
-  for (var i = lookback; i < n; i++) {
-    var win = testSpread.slice(i - lookback, i);
+  var z = new Array(n).fill(NaN), means = new Array(n).fill(NaN), sds = new Array(n).fill(NaN);
+  // window includes today, matching strategy.py's rolling(lookback)
+  for (var i = lookback - 1; i < n; i++) {
+    var win = testSpread.slice(i - lookback + 1, i + 1);
     var m = win.reduce(function(s, v) { return s + v; }, 0) / lookback;
     var varr = win.reduce(function(s, v) { return s + (v - m) * (v - m); }, 0) / (lookback - 1);
     var sd = Math.sqrt(varr);
     z[i] = (testSpread[i] - m) / sd;
+    means[i] = m; sds[i] = sd;
   }
   var pos = new Array(n).fill(0);
-  var cur = 0;
+  var cur = 0, blocked = false, entryMean = 0, entrySd = 1;
   for (var i = 0; i < n; i++) {
     if (isNaN(z[i])) { pos[i] = 0; continue; }
     if (cur === 0) {
-      if (z[i] > entryZ) cur = -1;
-      else if (z[i] < -entryZ) cur = 1;
+      if (blocked && Math.abs(z[i]) < entryZ) blocked = false;
+      if (!blocked && Math.abs(z[i]) > entryZ) {
+        cur = z[i] > 0 ? -1 : 1;
+        entryMean = means[i]; entrySd = sds[i];
+      }
     } else {
-      if (Math.abs(z[i]) < exitZ || Math.abs(z[i]) > stopZ) cur = 0;
+      // stop is measured against the mean/sd frozen at entry (see strategy.py)
+      var zEntry = entrySd > 0 ? (testSpread[i] - entryMean) / entrySd : 0;
+      if (Math.abs(z[i]) < exitZ) cur = 0;
+      else if (-cur * zEntry > stopZ) { cur = 0; blocked = true; }
     }
     pos[i] = cur;
   }
@@ -188,10 +196,12 @@ function runBacktest(lookback, entryZ, costBps) {
     var retA = testA[i] / testA[i - 1] - 1;
     var retB = testB[i] / testB[i - 1] - 1;
     var lag = pos[i - 1];
-    var gross = lag * retB - lag * hedgeRatio * retA;
+    // share-hedged spread P&L on 1x gross notional (see backtester.py)
+    var grossNotional = testB[i - 1] + Math.abs(hedgeRatio) * testA[i - 1];
+    var gross = lag * ((testB[i] - testB[i - 1]) - hedgeRatio * (testA[i] - testA[i - 1])) / grossNotional;
     var changed = Math.abs(pos[i] - pos[i - 1]);
-    if (changed > 0) trades++;
-    var cost = changed * (1 + hedgeRatio) * (costBps / 10000);
+    if (pos[i] !== 0 && pos[i - 1] === 0) trades++;  // count round trips by entries
+    var cost = changed * (costBps / 10000);
     var net = gross - cost;
     equity.push(equity[i - 1] * (1 + net));
     var bhRet = 0.5 * retA + 0.5 * retB;

@@ -53,8 +53,11 @@ def test_cointegration(prices: pd.DataFrame, significance: float = 0.05) -> Coin
     # Step 2: test residual stationarity
     adf_stat, adf_pvalue, *_ = adfuller(spread, autolag="AIC")
 
-    # Cross-check with statsmodels' dedicated cointegration test
-    _, eg_pvalue, _ = coint(a, b)
+    # Cross-check with statsmodels' dedicated cointegration test. coint(y0, y1)
+    # regresses y0 on y1, so B goes first to test the same regression (B on A)
+    # the hedge ratio above came from. Engle-Granger is not symmetric: coint(a, b)
+    # tests A-on-B, a different spread from the one we trade.
+    _, eg_pvalue, _ = coint(b, a)
 
     is_cointegrated = bool(eg_pvalue < significance)
 
